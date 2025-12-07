@@ -1,5 +1,7 @@
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useRef, useState } from "react";
 import {
+  Animated,
   Dimensions,
   ImageBackground,
   StyleSheet,
@@ -20,6 +22,7 @@ export default function HomeScreen() {
   const [minutes, setMinutes] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
+  const [isFinished, setIsFinished] = useState(false);
 
   const [initialTime, setInitialTime] = useState(0);
   const [totalSeconds, setTotalSeconds] = useState(0);
@@ -28,6 +31,9 @@ export default function HomeScreen() {
   );
 
   const intervalRef = useRef<number | null>(null);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const flashAnim = useRef(new Animated.Value(0)).current;
+  const shakeAnim = useRef(new Animated.Value(0)).current;
 
   const isLandscape = orientation === "landscape";
   const progress =
@@ -36,6 +42,11 @@ export default function HomeScreen() {
   const circleRadius = isLandscape ? 105 : 140;
   const circumference = 2 * Math.PI * circleRadius;
   const strokeDashoffset = circumference - (progress / 100) * circumference;
+
+  const backgroundColor = flashAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["rgba(16, 2, 62, 0)", "rgba(255, 155, 48, 0.64)"],
+  });
 
   const handleTimeChange = (
     type: "hours" | "minutes" | "seconds",
@@ -63,11 +74,13 @@ export default function HomeScreen() {
         setInitialTime(totalSeconds);
       }
       setIsRunning(!isRunning);
+      setIsFinished(false);
     }
   };
 
   const handleReset = () => {
     setIsRunning(false);
+    setIsFinished(false);
     if (initialTime > 0) {
       setTotalSeconds(initialTime);
     } else {
@@ -94,11 +107,100 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
+    if (isRunning) {
+      activateKeepAwakeAsync();
+    } else {
+      deactivateKeepAwake();
+    }
+
+    return () => {
+      deactivateKeepAwake();
+    };
+  }, [isRunning]);
+
+  useEffect(() => {
+    if (isFinished) {
+      // Pulsing animation for the circle
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.15,
+            duration: 600,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 600,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+
+      // Flash background animation
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(flashAnim, {
+            toValue: 1,
+            duration: 500,
+            useNativeDriver: false,
+          }),
+          Animated.timing(flashAnim, {
+            toValue: 0,
+            duration: 500,
+            useNativeDriver: false,
+          }),
+        ])
+      ).start();
+
+      // Shake animation
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(shakeAnim, {
+            toValue: 10,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeAnim, {
+            toValue: -10,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeAnim, {
+            toValue: 10,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeAnim, {
+            toValue: 0,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+
+      // Auto-stop animation after 10 seconds
+      const timeout = setTimeout(() => {
+        setIsFinished(false);
+        pulseAnim.setValue(1);
+        flashAnim.setValue(0);
+        shakeAnim.setValue(0);
+      }, 10000);
+
+      return () => clearTimeout(timeout);
+    } else {
+      pulseAnim.setValue(1);
+      flashAnim.setValue(0);
+      shakeAnim.setValue(0);
+    }
+  }, [isFinished]);
+
+  useEffect(() => {
     if (isRunning && totalSeconds > 0) {
       intervalRef.current = setInterval(() => {
         setTotalSeconds((prev) => {
           if (prev <= 1) {
             setIsRunning(false);
+            playAlarm();
             return 0;
           }
           return prev - 1;
@@ -126,6 +228,11 @@ export default function HomeScreen() {
     setSeconds(s);
   }, [totalSeconds]);
 
+  const playAlarm = () => {
+    console.log("Timer finished!");
+    setIsFinished(true);
+  };
+
   const styles = StyleSheet.create({
     backgroundImage: {
       flex: 1,
@@ -139,6 +246,10 @@ export default function HomeScreen() {
       alignItems: "center",
       justifyContent: "center",
       padding: 16,
+    },
+    flashOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      zIndex: isFinished ? 1 : -1,
     },
     card: {
       width: "100%",
@@ -205,9 +316,18 @@ export default function HomeScreen() {
       marginHorizontal: 4,
     },
     hint: {
-      color: "rgba(255, 255, 255, 0.6)",
+      color: "rgba(255, 255, 255, 0.57)",
       fontSize: 14,
       marginTop: 8,
+    },
+    finishedText: {
+      color: "#fff",
+      fontSize: 24,
+      fontWeight: "bold",
+      marginTop: 12,
+      textShadowColor: "rgba(255, 134, 48, 0.23)",
+      textShadowOffset: { width: 0, height: 0 },
+      textShadowRadius: 10,
     },
     controlsContainer: {
       flexDirection: "row",
@@ -260,8 +380,12 @@ export default function HomeScreen() {
       style={styles.backgroundImage}
       resizeMode="cover"
     >
+      <Animated.View
+        style={[styles.flashOverlay, { backgroundColor }]}
+        pointerEvents="none"
+      />
       <View style={styles.container}>
-        {!isRunning && (
+        {!isRunning && !isFinished && (
           <View style={styles.card}>
             <View style={styles.header}>
               <Text style={styles.headerText}>⏱️ Timer</Text>
@@ -352,6 +476,18 @@ export default function HomeScreen() {
               </View>
             </View>
           </View>
+        )}
+        {isFinished && (
+          <Animated.View
+            style={[
+              styles.progressCard,
+              {
+                transform: [{ scale: pulseAnim }, { translateX: shakeAnim }],
+              },
+            ]}
+          >
+            <Text style={styles.finishedText}>TIME'S UP! ⏱️⏱️⏱️</Text>
+          </Animated.View>
         )}
 
         <View style={styles.controlsContainer}>
